@@ -129,22 +129,46 @@ section[data-testid="stSidebar"] {
 # ─────────────────────────────────────────────
 # Data helpers
 # ─────────────────────────────────────────────
-UPLOAD_DIR = Path("uploaded_assignments")
-UPLOAD_DIR.mkdir(exist_ok=True)
-META_FILE = UPLOAD_DIR / "meta.json"
+# Changed to point to the GitHub 'assignments' folder
+ASSIGNMENTS_DIR = Path("assignments")
+ASSIGNMENTS_DIR.mkdir(exist_ok=True)
+META_FILE = ASSIGNMENTS_DIR / "meta.json"
 
 def load_meta():
     if META_FILE.exists():
-        return json.loads(META_FILE.read_text())
+        try:
+            return json.loads(META_FILE.read_text())
+        except json.JSONDecodeError:
+            return []
     return []
 
 def save_meta(data):
     META_FILE.write_text(json.dumps(data, indent=2))
 
+def get_all_assignments():
+    """Scans the GitHub folder so files show up even without meta.json updates."""
+    meta = load_meta()
+    meta_dict = {m["filename"]: m for m in meta}
+    
+    current_assignments = []
+    for pdf_path in ASSIGNMENTS_DIR.glob("*.pdf"):
+        fname = pdf_path.name
+        if fname in meta_dict:
+            current_assignments.append(meta_dict[fname])
+        else:
+            current_assignments.append({
+                "filename": fname,
+                "subject": "GitHub Upload",
+                "description": "Added directly via repository",
+                "size_kb": round(pdf_path.stat().st_size / 1024, 1)
+            })
+    return current_assignments
+
 def save_uploaded_pdf(uploaded_file, subject, description):
-    file_path = UPLOAD_DIR / uploaded_file.name
+    file_path = ASSIGNMENTS_DIR / uploaded_file.name
     file_path.write_bytes(uploaded_file.getbuffer())
     meta = load_meta()
+    meta = [m for m in meta if m["filename"] != uploaded_file.name] # prevent duplicates
     meta.append({
         "filename": uploaded_file.name,
         "subject": subject,
@@ -156,7 +180,7 @@ def save_uploaded_pdf(uploaded_file, subject, description):
 def delete_pdf(filename):
     meta = [m for m in load_meta() if m["filename"] != filename]
     save_meta(meta)
-    fpath = UPLOAD_DIR / filename
+    fpath = ASSIGNMENTS_DIR / filename
     if fpath.exists(): fpath.unlink()
 
 # ─────────────────────────────────────────────
@@ -215,7 +239,7 @@ if page == "🏠 Home":
     c1, c2, c3 = st.columns(3)
     c1.markdown(f'<div class="stat-pill">🛠️ {len(PROFILE["skills"])} Skills</div>', unsafe_allow_html=True)
     c2.markdown(f'<div class="stat-pill">🎓 Graduating 2026</div>', unsafe_allow_html=True)
-    c3.markdown(f'<div class="stat-pill">📄 {len(load_meta())} Assignments</div>', unsafe_allow_html=True)
+    c3.markdown(f'<div class="stat-pill">📄 {len(get_all_assignments())} Assignments</div>', unsafe_allow_html=True)
 
     st.markdown('<div class="custom-divider"></div>', unsafe_allow_html=True)
     st.markdown('<div class="section-heading">👋 About Me</div>', unsafe_allow_html=True)
@@ -235,7 +259,8 @@ if page == "🏠 Home":
 elif page == "📄 Assignments":
     st.markdown('<div class="section-heading">📄 My Assignments</div>', unsafe_allow_html=True)
     
-    with st.expander("➕ Upload New Assignment"):
+    # Kept the expander for local testing, but remember Cloud uploads via this UI are temporary!
+    with st.expander("➕ Upload New Assignment (Temporary Session Use)"):
         with st.form("upload_form", clear_on_submit=True):
             uploaded = st.file_uploader("Select PDF", type=["pdf"])
             subject = st.text_input("Subject")
@@ -245,11 +270,12 @@ elif page == "📄 Assignments":
                 st.success("File saved!")
                 st.rerun()
 
-    meta = load_meta()
-    if not meta:
-        st.info("No assignments yet.")
+    assignments_list = get_all_assignments()
+    
+    if not assignments_list:
+        st.info("No assignments yet. Commit PDF files to your 'assignments' folder on GitHub to see them here!")
     else:
-        for entry in meta:
+        for entry in assignments_list:
             col1, col2, col3 = st.columns([0.7, 0.15, 0.15])
             with col1:
                 st.markdown(f"<div class='pdf-card'><b>{entry['filename']}</b><br><small>{entry['subject']} | {entry['size_kb']}KB</small></div>", unsafe_allow_html=True)
@@ -265,7 +291,7 @@ elif page == "📄 Assignments":
         viewing = st.session_state["viewing_pdf"]
         st.markdown('<div class="custom-divider"></div>', unsafe_allow_html=True)
         
-        pdf_path = UPLOAD_DIR / viewing
+        pdf_path = ASSIGNMENTS_DIR / viewing
         
         if pdf_path.exists():
             # Header and Close Button
@@ -293,7 +319,6 @@ elif page == "📄 Assignments":
             st.markdown("<br>", unsafe_allow_html=True)
             
             # 2. Use the dedicated Streamlit component instead of HTML tags
-            # This completely bypasses browser Base64 iframe restrictions
             try:
                 pdf_viewer(input=pdf_bytes, width=800, height=800)
             except Exception as e:
